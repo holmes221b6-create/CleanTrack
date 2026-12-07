@@ -1025,41 +1025,11 @@ def supervisor_team_performance():
         }
 
     team_stats = [(member, stats_for(member.id, operations)) for member in staff_rows]
+    # Keep the live team report isolated from the expensive organisation-wide
+    # per-member query fan-out. Organisation placement is unavailable until a
+    # single aggregated, indexed query is used; team rankings remain complete.
+    org_rank = {}
     org_scores = []
-    for member in all_org_staff:
-        member_team_ids = org_team_by_user.get(member.id, set())
-        if not member_team_ids:
-            continue
-        member_locations = Location.query.filter(
-            Location.organization_id == user.organization_id, Location.team_id.in_(list(member_team_ids))
-        ).all()
-        member_location_ids = [x.id for x in member_locations]
-        member_zones = Zone.query.filter(
-            Zone.organization_id == user.organization_id,
-            or_(Zone.team_id.in_(list(member_team_ids)), Zone.location_id.in_(member_location_ids) if member_location_ids else Zone.id == -1),
-        ).all()
-        member_zone_ids = [x.id for x in member_zones]
-        member_rules = [Operation.team_id.in_(list(member_team_ids))]
-        if member_location_ids:
-            member_rules.append(Operation.location_id.in_(member_location_ids))
-        if member_zone_ids:
-            member_rules.append(Operation.zone_id.in_(member_zone_ids))
-        member_ops = Operation.query.filter(
-            Operation.organization_id == user.organization_id, Operation.assigned_to_id == member.id,
-            Operation.created_at >= start_at, Operation.created_at < end_at, or_(*member_rules),
-        ).all()
-        if operation_type:
-            member_ops = [op for op in member_ops if (op.task_type or "").lower() == operation_type.lower()]
-        if priority:
-            member_ops = [op for op in member_ops if (op.priority or "").lower() == priority]
-        # Location and zone IDs are team-scoped, so they are intentionally
-        # excluded from cross-team organisation placement. Date, operation type,
-        # and priority remain consistent across every team's comparison cohort.
-        stats = stats_for(member.id, member_ops)
-        if stats["score"] is not None:
-            org_scores.append((member.id, stats["score"]))
-    org_scores.sort(key=lambda item: (-item[1], item[0]))
-    org_rank = {member_id: index + 1 for index, (member_id, _score) in enumerate(org_scores)}
     ranked = sorted(
         [(member, stats) for member, stats in team_stats if stats["score"] is not None],
         key=lambda pair: (-pair[1]["score"], pair[0].full_name.casefold(), pair[0].id),
