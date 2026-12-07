@@ -1128,7 +1128,7 @@ def supervisor_team_performance():
         "period": {"start_date": start_day.isoformat(), "end_date": end_day.isoformat()},
         "team": {"id": team.id, "name": team.name}, "team_overview": team_overview,
         "weekly_trend": [weekly_team[key] for key in sorted(weekly_team)],
-        "current_member": current_member,
+        "current_member": None,
         "members": result_members,
         "operation_types": sorted({op.task_type for op in operations if op.task_type}),
         "priorities": ["Low", "Normal", "High", "Urgent"],
