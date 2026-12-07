@@ -13,6 +13,7 @@ from flask_jwt_extended import (
 from sqlalchemy import func
 from datetime import datetime, timedelta, timezone
 import hashlib
+import re
 import secrets
 
 from app.models.password_reset_code import PasswordResetCode
