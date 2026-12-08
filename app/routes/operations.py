@@ -1379,6 +1379,47 @@ def submit_operation(operation_id):
              "Submitted for verification." if operation.requires_verification else "Completed without verification.",
              {"execution_id": execution.id, "completion_notes": execution.completion_notes,
               "checklist_results": execution.checklist_results})
+        if operation.requires_verification:
+            if user.role == "Staff":
+                supervisor_ids = set()
+                if operation.assigned_supervisor_id:
+                    supervisor_ids.add(operation.assigned_supervisor_id)
+                if operation.team_id:
+                    team_supervisors = db.session.query(TeamMember.user_id).join(
+                        User, User.id == TeamMember.user_id
+                    ).filter(
+                        TeamMember.team_id == operation.team_id,
+                        User.organization_id == user.organization_id,
+                        User.role == "Supervisor",
+                        User.account_status == "active",
+                    ).all()
+                    supervisor_ids.update(row[0] for row in team_supervisors)
+                recipients = User.query.filter(
+                    User.id.in_(supervisor_ids),
+                    User.organization_id == user.organization_id,
+                    User.account_status == "active",
+                    User.role == "Supervisor",
+                ).all() if supervisor_ids else []
+                notification_title = "Operation submitted for review"
+                notification_message = user.full_name + " submitted '" + operation.title + "' for Supervisor review."
+            else:
+                recipients = User.query.filter_by(
+                    organization_id=user.organization_id,
+                    role="Admin",
+                    account_status="active",
+                ).all()
+                notification_title = "Supervisor submission awaiting Admin review"
+                notification_message = user.full_name + " submitted '" + operation.title + "' for Admin review."
+            for recipient in recipients:
+                db.session.add(Notification(
+                    recipient_id=recipient.id,
+                    organization_id=operation.organization_id,
+                    title=notification_title,
+                    message=notification_message,
+                    notification_type="operation_review",
+                    resource_type="Operation",
+                    resource_id=str(operation.id),
+                ))
         db.session.commit()
     except Exception:
         db.session.rollback()
