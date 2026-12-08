@@ -1647,7 +1647,32 @@ def operation_history(operation_id):
     if not _visible(operation, user):
         return jsonify({"error": "Operation not found or history is not available to this account."}), 404
     history = OperationLog.query.filter_by(operation_id=operation.id).order_by(OperationLog.created_at.asc()).all()
-    return jsonify({"operation_id": operation.id, "history": [entry.to_dict() for entry in history]}), 200
+    audit_rows = AuditLog.query.filter_by(
+        organization_id=operation.organization_id,
+        resource_type="Operation",
+        resource_id=str(operation.id),
+    ).filter(AuditLog.action.like("operation.%")).order_by(AuditLog.created_at.asc()).all()
+    audit_by_action = {}
+    for audit in audit_rows:
+        suffix = str(audit.action or "").removeprefix("operation.")
+        audit_by_action.setdefault(suffix, []).append(audit)
+    enriched = []
+    used_audit_ids = set()
+    for entry in history:
+        row = entry.to_dict()
+        row["actor_name"] = entry.actor.full_name if entry.actor else None
+        row["actor_role"] = entry.actor.role if entry.actor else None
+        candidates = [item for item in audit_by_action.get(entry.action, []) if item.id not in used_audit_ids]
+        if candidates:
+            matched = min(candidates, key=lambda item: abs((item.created_at - entry.created_at).total_seconds()))
+            if abs((matched.created_at - entry.created_at).total_seconds()) <= 10:
+                row["details"] = matched.details if isinstance(matched.details, dict) else {}
+                if matched.actor_id is None:
+                    row["actor_name"] = "MECHNAR scheduler"
+                    row["actor_role"] = "System"
+                used_audit_ids.add(matched.id)
+        enriched.append(row)
+    return jsonify({"operation_id": operation.id, "history": enriched}), 200
 
 
 @operations_bp.get("/audit-history")
