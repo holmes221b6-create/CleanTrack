@@ -781,16 +781,36 @@ def get_operation(operation_id):
         return jsonify({"error": "Operation not found or you do not have access."}), 404
     operation.overdue = _operation_is_overdue(operation)
     history = OperationLog.query.filter_by(operation_id=operation.id).order_by(OperationLog.created_at.asc()).all()
+    audit_rows = AuditLog.query.filter_by(
+        organization_id=operation.organization_id,
+        resource_type="Operation",
+        resource_id=str(operation.id),
+    ).filter(AuditLog.action.like("operation.%")).order_by(AuditLog.created_at.asc()).all()
+    audit_by_action = {}
+    for audit in audit_rows:
+        suffix = str(audit.action or "").removeprefix("operation.")
+        audit_by_action.setdefault(suffix, []).append(audit)
+    enriched_history = []
+    used_audit_ids = set()
+    for entry in history:
+        row = entry.to_dict()
+        row["actor_name"] = entry.actor.full_name if entry.actor else None
+        row["actor_role"] = entry.actor.role if entry.actor else None
+        candidates = [item for item in audit_by_action.get(entry.action, []) if item.id not in used_audit_ids]
+        if candidates:
+            matched = min(candidates, key=lambda item: abs((item.created_at - entry.created_at).total_seconds()))
+            if abs((matched.created_at - entry.created_at).total_seconds()) <= 10:
+                row["details"] = matched.details if isinstance(matched.details, dict) else {}
+                if matched.actor_id is None:
+                    row["actor_name"] = "MECHNAR scheduler"
+                    row["actor_role"] = "System"
+                used_audit_ids.add(matched.id)
+        enriched_history.append(row)
     result = operation.to_dict()
     result["location_name"] = operation.location.name if operation.location else None
     result["zone_name"] = operation.zone.name if operation.zone else None
     result["team_name"] = operation.team.name if operation.team else None
-    result["history"] = [
-        {**entry.to_dict(),
-         "actor_name": entry.actor.full_name if entry.actor else None,
-         "actor_role": entry.actor.role if entry.actor else None}
-        for entry in history
-    ]
+    result["history"] = enriched_history
     evidence = TaskEvidence.query.filter_by(operation_id=operation.id).order_by(TaskEvidence.created_at.asc()).all()
     result["evidence"] = [entry.to_dict() for entry in evidence]
     executions = OperationExecution.query.filter_by(operation_id=operation.id).order_by(
