@@ -51,7 +51,14 @@ def _scoped_operation_query(user):
     if user.role == "Admin":
         return query
     if user.role == "Staff":
-        return query.filter(Operation.assigned_to_id == user.id)
+        team_ids = [
+            row[0] for row in db.session.query(TeamMember.team_id)
+            .join(Team, Team.id == TeamMember.team_id)
+            .filter(TeamMember.user_id == user.id, Team.organization_id == user.organization_id)
+            .all()
+        ]
+        shared_team_work = and_(Operation.assigned_to_id.is_(None), Operation.team_id.in_(team_ids)) if team_ids else Operation.id == -1
+        return query.filter(or_(Operation.assigned_to_id == user.id, shared_team_work))
 
     team_ids = _team_ids(user)
     rules = [
@@ -116,7 +123,13 @@ def _visible(operation, user):
     if user.role == "Admin":
         return True
     if user.role == "Staff":
-        return operation.assigned_to_id == user.id
+        if operation.assigned_to_id == user.id:
+            return True
+        if operation.assigned_to_id is not None or operation.team_id is None:
+            return False
+        return TeamMember.query.filter_by(team_id=operation.team_id, user_id=user.id).join(
+            Team, Team.id == TeamMember.team_id
+        ).filter(Team.organization_id == user.organization_id).first() is not None
     return _can_manage(operation, user)
 
 
@@ -836,8 +849,14 @@ def upload_operation_evidence(operation_id):
     operation = db.session.get(Operation, operation_id)
     if not _visible(operation, user):
         return jsonify({"error": "Operation not found or evidence upload is not permitted."}), 404
-    if user.role == "Staff" and operation.assigned_to_id != user.id:
-        return jsonify({"error": "Only the current assignee can upload execution evidence."}), 403
+    if user.role == "Staff":
+        is_shared_team_operation = (
+            operation.assigned_to_id is None
+            and operation.team_id is not None
+            and TeamMember.query.filter_by(team_id=operation.team_id, user_id=user.id).first() is not None
+        )
+        if operation.assigned_to_id != user.id and not is_shared_team_operation:
+            return jsonify({"error": "Only the assigned person or a member of the assigned team can upload execution evidence."}), 403
     if user.role == "Supervisor" and not _can_manage(operation, user) and operation.assigned_to_id != user.id:
         return jsonify({"error": "You cannot upload evidence for this operation."}), 403
     if operation.status.lower() not in {"in progress", "submitted", "completed", "approved", "verified"}:
@@ -1222,8 +1241,13 @@ def start_operation(operation_id):
     if not _visible(operation, user):
         return jsonify({"error": "Operation not found or not assigned to you."}), 404
     if user.role == "Staff":
-        if operation.assigned_to_id != user.id:
-            return jsonify({"error": "Only the current assignee can start this operation."}), 403
+        is_shared_team_operation = (
+            operation.assigned_to_id is None
+            and operation.team_id is not None
+            and TeamMember.query.filter_by(team_id=operation.team_id, user_id=user.id).first() is not None
+        )
+        if operation.assigned_to_id != user.id and not is_shared_team_operation:
+            return jsonify({"error": "Only the assigned person or a member of the assigned team can start this operation."}), 403
     elif user.role == "Supervisor":
         if operation.assigned_to_id != user.id and not _can_manage(operation, user):
             return jsonify({"error": "You can only start work for an operation assigned to you or within your authorized team."}), 403
@@ -1260,8 +1284,13 @@ def submit_operation(operation_id):
     if not _visible(operation, user):
         return jsonify({"error": "Operation not found or not assigned to you."}), 404
     if user.role == "Staff":
-        if operation.assigned_to_id != user.id:
-            return jsonify({"error": "Only the current assignee can submit this operation."}), 403
+        is_shared_team_operation = (
+            operation.assigned_to_id is None
+            and operation.team_id is not None
+            and TeamMember.query.filter_by(team_id=operation.team_id, user_id=user.id).first() is not None
+        )
+        if operation.assigned_to_id != user.id and not is_shared_team_operation:
+            return jsonify({"error": "Only the assigned person or a member of the assigned team can submit this operation."}), 403
     elif user.role == "Supervisor":
         if operation.assigned_to_id != user.id and not _can_manage(operation, user):
             return jsonify({"error": "You can only submit work for an operation assigned to you or within your authorized team."}), 403
