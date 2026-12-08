@@ -1652,7 +1652,29 @@ def review_operation(operation_id):
         db.session.rollback()
         return jsonify({"error": "Could not save operation review."}), 500
     recipient = db.session.get(User, operation.assigned_to_id) if operation.assigned_to_id else None
-    email_delivery = _send_review_email(recipient, operation, decision, feedback)
+    try:
+        email_delivery = _send_review_email(recipient, operation, decision, feedback)
+    except Exception:
+        current_app.logger.exception(
+            "Operation review email delivery failed (operation_id=%s, recipient_id=%s)",
+            operation.id, recipient.id if recipient else None,
+        )
+        email_delivery = "failed"
+    try:
+        delivery_action = "review_email_sent" if email_delivery == "sent" else "review_email_failed"
+        _log(
+            operation, user, delivery_action, operation.status,
+            "Review decision email delivery: " + email_delivery + ".",
+            {"decision": decision, "email_delivery": email_delivery,
+             "recipient_user_id": recipient.id if recipient else None},
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "Could not record operation review email delivery (operation_id=%s)",
+            operation.id,
+        )
     return jsonify({
         "message": ("Operation verified and completed." if decision == "approve" else ("Corrections requested. The assignee can start a new attempt and resubmit." if decision == "request_resubmission" else "Operation rejected. This submission is closed.")),
         "operation": operation.to_dict(),
