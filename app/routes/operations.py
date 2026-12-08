@@ -5,7 +5,7 @@ from uuid import uuid4
 from mimetypes import guess_type
 
 from flask import Blueprint, current_app, jsonify, request, has_request_context, send_file
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 
 from app.extensions import db
 from app.models.operation import Operation
