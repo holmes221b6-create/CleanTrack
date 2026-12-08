@@ -15,6 +15,7 @@ from app.models.team import Team
 from app.models.team_member import TeamMember
 from app.models.user import User
 from app.models.operation import Operation
+from app.models.operation_log import OperationLog
 from app.models.audit_log import AuditLog
 from app.models.notification import Notification
 from app.services.permissions import get_current_user, roles_required
@@ -600,10 +601,42 @@ def zone_history(zone_id):
         resource_type="Zone",
         resource_id=str(zone.id),
     ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(100).all()
-    return jsonify({"history": [{
-        **row.to_dict(),
-        "actor_name": row.actor.full_name if row.actor else "System",
-    } for row in rows]}), 200
+    zone_operations = Operation.query.filter_by(
+        organization_id=admin.organization_id,
+        zone_id=zone.id,
+    ).order_by(Operation.updated_at.desc(), Operation.id.desc()).all()
+    operation_ids = [item.id for item in zone_operations]
+    operation_logs = OperationLog.query.filter(
+        OperationLog.operation_id.in_(operation_ids)
+    ).order_by(OperationLog.created_at.desc(), OperationLog.id.desc()).limit(200).all() if operation_ids else []
+    return jsonify({
+        "history": [{
+            **row.to_dict(),
+            "actor_name": row.actor.full_name if row.actor else "System",
+            "activity_type": "zone",
+        } for row in rows],
+        "operations": [{
+            "id": item.id,
+            "title": item.title,
+            "status": item.status,
+            "priority": item.priority,
+            "assigned_to_name": item.assignee.full_name if item.assignee else None,
+            "assigned_supervisor_name": item.assigned_supervisor.full_name if item.assigned_supervisor else None,
+            "created_by_name": item.creator.full_name if item.creator else None,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+            "due_at": item.due_at.isoformat() if item.due_at else None,
+            "submitted_at": item.submitted_at.isoformat() if item.submitted_at else None,
+            "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
+            "review_feedback": item.review_feedback,
+        } for item in zone_operations],
+        "operation_history": [{
+            **log.to_dict(),
+            "actor_name": log.actor.full_name if log.actor else "System",
+            "operation_title": log.operation.title if log.operation else "Operation",
+            "activity_type": "operation",
+        } for log in operation_logs],
+    }), 200
 
 
 FLOOR_PLAN_TYPES = {
