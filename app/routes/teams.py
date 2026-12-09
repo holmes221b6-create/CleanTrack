@@ -1149,9 +1149,16 @@ def supervisor_navigation_search():
     if len(query) > 80:
         return jsonify({"error": "Search query is too long."}), 400
     pattern = "%" + query.lower().replace("%", r"\\%").replace("_", r"\\_") + "%"
+    own_team_ids = {
+        row.team_id for row in TeamMember.query.join(Team, TeamMember.team_id == Team.id)
+        .filter(TeamMember.user_id == user.id, Team.organization_id == user.organization_id)
+        .all()
+    }
+    team_scope = Team.id.notin_(own_team_ids) if own_team_ids else Team.id > 0
     team_rows = Team.query.filter(
         Team.organization_id == user.organization_id,
         Team.status == "active",
+        team_scope,
         func.lower(Team.name).like(pattern),
     ).order_by(Team.name.asc()).limit(8).all()
     member_rows = (
@@ -1162,6 +1169,7 @@ def supervisor_navigation_search():
             User.organization_id == user.organization_id,
             Team.organization_id == user.organization_id,
             Team.status == "active",
+            Team.id.notin_(own_team_ids) if own_team_ids else Team.id > 0,
             func.lower(User.full_name).like(pattern),
         )
         .order_by(User.full_name.asc(), Team.name.asc())
