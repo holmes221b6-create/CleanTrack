@@ -1144,7 +1144,7 @@ def supervisor_search_teams():
 def supervisor_navigation_search():
     user = get_current_user()
     query = (request.args.get("q") or "").strip()
-    if len(query) < 2:
+    if len(query) < 1:
         return jsonify({"teams": [], "members": []}), 200
     if len(query) > 80:
         return jsonify({"error": "Search query is too long."}), 400
