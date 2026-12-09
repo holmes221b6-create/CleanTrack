@@ -960,10 +960,14 @@ def supervisor_team_performance():
             return jsonify({"error": "Zone filter is outside your team."}), 403
         operations = [op for op in operations if op.zone_id == wanted]
 
-    staff_rows = db.session.query(User).join(TeamMember, TeamMember.user_id == User.id).filter(
+    # Rank every active person assigned to this team, including its supervisor.
+    team_member_rows = db.session.query(TeamMember, User).join(
+        User, TeamMember.user_id == User.id
+    ).filter(
         TeamMember.team_id == team.id, User.organization_id == user.organization_id,
-        User.role == "Staff", User.account_status == "active",
+        User.role.in_(["Supervisor", "Staff"]), User.account_status == "active",
     ).order_by(func.lower(User.full_name)).all()
+    team_members = [(membership, member) for membership, member in team_member_rows]
     all_org_staff = User.query.filter_by(organization_id=user.organization_id, role="Staff", account_status="active").all()
     memberships_all = TeamMember.query.join(Team, Team.id == TeamMember.team_id).filter(
         Team.organization_id == user.organization_id, Team.status == "active",
@@ -1024,23 +1028,24 @@ def supervisor_team_performance():
             "trend": [{"period": key, **value} for key, value in sorted(weekly.items())],
         }
 
-    team_stats = [(member, stats_for(member.id, operations)) for member in staff_rows]
-    # Keep the live team report isolated from the expensive organisation-wide
-    # per-member query fan-out. Organisation placement is unavailable until a
-    # single aggregated, indexed query is used; team rankings remain complete.
-    org_rank = {}
-    org_scores = []
+    team_stats = [
+        (membership, member, stats_for(member.id, operations))
+        for membership, member in team_members
+    ]
+    # Team ranking is scoped to every active member of this team. No identities
+    # or scores from other teams are exposed by this endpoint.
     ranked = sorted(
-        [(member, stats) for member, stats in team_stats if stats["score"] is not None],
+        [(member, stats) for _membership, member, stats in team_stats if stats["score"] is not None],
         key=lambda pair: (-pair[1]["score"], pair[0].full_name.casefold(), pair[0].id),
     )
     team_rank = {member.id: index + 1 for index, (member, _stats) in enumerate(ranked)}
     result_members = []
-    for member, stats in team_stats:
+    for membership, member, stats in team_stats:
         result_members.append({
-            "id": member.id, "name": member.full_name, "score": stats["score"],
+            "id": member.id, "name": member.full_name, "role": member.role,
+            "assigned_at": membership.assigned_at.isoformat() if membership.assigned_at else None,
+            "score": stats["score"],
             "team_rank": team_rank.get(member.id), "team_ranked_count": len(ranked),
-            "organization_rank": org_rank.get(member.id), "organization_ranked_count": len(org_scores),
             "assigned": stats["assigned"], "completed": stats["completed"],
             "completion_rate": stats["completion_rate"], "on_time_rate": stats["on_time_rate"],
             "overdue_rate": stats["overdue_rate"], "weighted_effort": stats["weighted_effort"],
@@ -1104,7 +1109,7 @@ def supervisor_team_performance():
         "priorities": ["Low", "Normal", "High", "Urgent"],
         "locations": [{"id": x.id, "name": x.name} for x in locations],
         "zones": [{"id": x.id, "name": x.name} for x in zones],
-        "methodology": "Difficulty-weighted score: completion 50%, punctuality 30%, overdue avoidance 20%. Each operation is weighted by estimated minutes and priority. A score/rank requires at least three assigned operations. Organisation rank is position-only; other teams' staff identities and scores are not disclosed.",
+        "methodology": "Team leaderboard includes all active Staff and Supervisor members. Operation metrics use the selected reporting period; team tenure uses the member's assigned_at date. Difficulty-weighted score: completion 50%, punctuality 30%, overdue avoidance 20%. Each operation is weighted by estimated minutes and priority. A performance score requires at least three assigned operations.",
     }), 200
 
 
