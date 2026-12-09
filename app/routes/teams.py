@@ -1118,7 +1118,7 @@ def supervisor_team_performance():
 def supervisor_search_teams():
     user = get_current_user()
     query = (request.args.get("q") or "").strip()
-    if len(query) < 2:
+    if len(query) < 1:
         return jsonify({"teams": []}), 200
     if len(query) > 80:
         return jsonify({"error": "Search query is too long."}), 400
@@ -1169,11 +1169,10 @@ def supervisor_navigation_search():
             User.organization_id == user.organization_id,
             Team.organization_id == user.organization_id,
             Team.status == "active",
-            Team.id.notin_(own_team_ids) if own_team_ids else Team.id > 0,
             func.lower(User.full_name).like(pattern),
         )
         .order_by(User.full_name.asc(), Team.name.asc())
-        .limit(12).all()
+        .limit(30).all()
     )
     members = [{
         "id": member.id,
