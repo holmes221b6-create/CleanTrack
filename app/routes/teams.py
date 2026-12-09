@@ -1081,16 +1081,37 @@ def supervisor_team_performance():
     score_parts = [(completion_rate, 0.5), (on_time_rate, 0.3), (100 - overdue_rate if overdue_rate is not None else None, 0.2)]
     valid_parts = [(value, weight) for value, weight in score_parts if value is not None]
     team_score = round(sum(value * weight for value, weight in valid_parts) / sum(weight for _, weight in valid_parts), 1) if len(operations) >= 3 and valid_parts else None
+    # Delivery trend is event-based, not a count of current statuses grouped
+    # under each operation's creation week. Count creation and completion in
+    # the actual week each event occurred, bounded by the selected date range.
+    trend_operations = Operation.query.filter(
+        Operation.organization_id == user.organization_id,
+        or_(*operation_rules),
+        or_(
+            and_(Operation.created_at >= start_at, Operation.created_at < end_at),
+            and_(
+                Operation.status.in_(list(DONE_STATUSES)),
+                func.coalesce(Operation.reviewed_at, Operation.submitted_at, Operation.updated_at, Operation.created_at) >= start_at,
+                func.coalesce(Operation.reviewed_at, Operation.submitted_at, Operation.updated_at, Operation.created_at) < end_at,
+            ),
+        ),
+    ).order_by(Operation.created_at.asc(), Operation.id.asc()).all()
     weekly_team = {}
-    for op in operations:
-        if not op.created_at:
-            continue
-        week_date = _dt_utc(op.created_at).date()
+    def add_week_event(event_at, event_kind):
+        if not event_at:
+            return
+        event_time = _dt_utc(event_at)
+        if event_time is None or not (start_at <= event_time < end_at):
+            return
+        week_date = event_time.date()
         week_start = week_date - timedelta(days=week_date.weekday())
         key = week_start.isoformat()
         bucket = weekly_team.setdefault(key, {"week_start": key, "created": 0, "completed": 0})
-        bucket["created"] += 1
-        bucket["completed"] += int(str(op.status or "").lower() in DONE_STATUSES)
+        bucket[event_kind] += 1
+    for op in trend_operations:
+        add_week_event(op.created_at, "created")
+        if str(op.status or "").lower() in DONE_STATUSES:
+            add_week_event(op.reviewed_at or op.submitted_at or op.updated_at or op.created_at, "completed")
     team_overview = {
         "total_operations": len(operations), "completed": len(done_rows), "pending": len(pending_rows),
         "overdue": len(overdue_rows), "cancelled": len(cancelled_rows),
