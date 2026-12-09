@@ -1138,6 +1138,48 @@ def supervisor_search_teams():
     } for team in matches]}), 200
 
 
+
+@teams_bp.get("/supervisor/navigation-search")
+@roles_required("Supervisor")
+def supervisor_navigation_search():
+    user = get_current_user()
+    query = (request.args.get("q") or "").strip()
+    if len(query) < 2:
+        return jsonify({"teams": [], "members": []}), 200
+    if len(query) > 80:
+        return jsonify({"error": "Search query is too long."}), 400
+    pattern = "%" + query.lower().replace("%", r"\\%").replace("_", r"\\_") + "%"
+    team_rows = Team.query.filter(
+        Team.organization_id == user.organization_id,
+        Team.status == "active",
+        func.lower(Team.name).like(pattern),
+    ).order_by(Team.name.asc()).limit(8).all()
+    member_rows = (
+        db.session.query(User, Team)
+        .join(TeamMember, TeamMember.user_id == User.id)
+        .join(Team, Team.id == TeamMember.team_id)
+        .filter(
+            User.organization_id == user.organization_id,
+            Team.organization_id == user.organization_id,
+            Team.status == "active",
+            func.lower(User.full_name).like(pattern),
+        )
+        .order_by(User.full_name.asc(), Team.name.asc())
+        .limit(12).all()
+    )
+    members = [{
+        "id": member.id,
+        "name": member.full_name,
+        "role": member.role,
+        "team_id": team.id,
+        "team_name": team.name,
+    } for member, team in member_rows]
+    return jsonify({
+        "teams": [{"id": team.id, "name": team.name, "description": team.description} for team in team_rows],
+        "members": members,
+    }), 200
+
+
 @teams_bp.get("/supervisor/<int:team_id>")
 @roles_required("Supervisor")
 def supervisor_view_other_team(team_id):
